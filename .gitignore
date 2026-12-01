@@ -8,3 +8,6 @@ reports/
 uploads/
 .streamlit/
 test_generated.py
+bench_*/
+benchmark_results.csv
+sample/
