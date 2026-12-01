@@ -3,6 +3,12 @@
 # Score Helper Functions
 # -------------------------------------------------------
 
+def _syntax_ok(syntax_message):
+    """check_syntax() returns 'No Syntax Errors Found' for valid code and
+    'Syntax Error: ...' for invalid code, so test the prefix, not the word."""
+    return not str(syntax_message).startswith("Syntax Error")
+
+
 def calculate_overall_score(
     pylint_score,
     syntax_message,
@@ -10,64 +16,43 @@ def calculate_overall_score(
     complexity_grade,
     test_status="Not Run",
 ):
-    score = 0
+    """Overall quality score from 0 to 100.
 
-    # --------------------------
-    # Syntax (20 Marks)
-    # --------------------------
-    if "Error" not in syntax_message:
-        score += 20
+    Weights: syntax 20, pylint 25, security 20, complexity 15, tests 20.
+    The 20 test marks only count once tests have actually been run; until then
+    the score is scaled over the other 80 marks, so a clean file can reach 100.
+    """
+    points = 0
+    max_points = 80
 
-    # --------------------------
-    # Pylint (25 Marks)
-    # --------------------------
+    # Syntax (20)
+    if _syntax_ok(syntax_message):
+        points += 20
+
+    # Pylint (25)
     try:
-        pylint = float(pylint_score)
-        score += round((pylint / 10) * 25)
-    except:
+        points += round((float(pylint_score) / 10) * 25)
+    except (TypeError, ValueError):
         pass
 
-    # --------------------------
-    # Security (20 Marks)
-    # --------------------------
+    # Security (20)
     if "No issues" in bandit_report:
-        score += 20
+        points += 20
 
-    # --------------------------
-    # Complexity (15 Marks)
-    # --------------------------
-    complexity_marks = {
-        "A": 15,
-        "B": 13,
-        "C": 10,
-        "D": 7,
-        "E": 4,
-        "F": 2,
-    }
+    # Complexity (15)
+    complexity_marks = {"A": 15, "B": 13, "C": 10, "D": 7, "E": 4, "F": 2}
+    points += complexity_marks.get(complexity_grade, 0)
 
-    score += complexity_marks.get(complexity_grade, 0)
-
-    # --------------------------
-    # Unit Testing (20 Marks)
-    # --------------------------
-        # --------------------------
-    # Unit Testing (20 Marks)
-    # --------------------------
+    # Unit testing (20), only when tests were run
     if "Passed" in test_status:
-        score += 20
+        points += 20
+        max_points = 100
     elif "Failed" in test_status:
-        score += 5
+        points += 5
+        max_points = 100
 
-    print("========== SCORE DEBUG ==========")
-    print("Syntax:", syntax_message)
-    print("Pylint:", pylint_score)
-    print("Bandit contains 'No issues':", "No issues" in bandit_report)
-    print("Complexity:", complexity_grade)
-    print("Test Status:", repr(test_status))
-    print("Score Before Return:", score)
-    print("=================================")
+    return min(100, round(points / max_points * 100))
 
-    return min(100, round(score))
 
 def generate_recommendations(
     syntax_message,
@@ -79,7 +64,7 @@ def generate_recommendations(
     improvements = []
 
     # Syntax
-    if "Error" not in syntax_message:
+    if _syntax_ok(syntax_message):
         strengths.append("✔ No syntax errors detected.")
     else:
         improvements.append("• Fix syntax errors before execution.")
@@ -94,7 +79,7 @@ def generate_recommendations(
             strengths.append("✔ Good coding practices followed.")
         else:
             improvements.append("• Improve code quality to increase the Pylint score.")
-    except:
+    except (TypeError, ValueError):
         pass
 
     # Security
@@ -108,7 +93,7 @@ def generate_recommendations(
         strengths.append("✔ Low code complexity and high maintainability.")
     elif complexity_grade == "B":
         strengths.append("✔ Good maintainability.")
-    else:
+    elif complexity_grade is not None:
         improvements.append(
             "• Reduce cyclomatic complexity by refactoring complex functions."
         )

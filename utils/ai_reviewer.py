@@ -1,16 +1,83 @@
 import os
-import google.generativeai as genai
+import time
+
 from dotenv import load_dotenv
+from google import genai
+from google.genai import errors
 
-
-# Load environment variables
+# Load environment variables (.env)
 load_dotenv()
 
-# Configure Gemini
-genai.configure(api_key=os.getenv("GEMINI_API_KEY"))
+# Model names get retired over time, so the name lives in .env:
+#   GEMINI_MODEL=gemini-3.8-flash
+# If it is not set, this default is used.
+DEFAULT_MODEL = "gemini-3.8-flash"
 
-# Create model
-model = genai.GenerativeModel("gemini-2.5-flash")
+_client = None
+
+
+def _get_client():
+    """Create the Gemini client on first use (importing this module never needs a key)."""
+    global _client
+    if _client is None:
+        api_key = os.getenv("GEMINI_API_KEY")
+        if not api_key:
+            raise RuntimeError("GEMINI_API_KEY not found. Add it to your .env file.")
+        _client = genai.Client(api_key=api_key)
+    return _client
+
+
+class AIServiceError(RuntimeError):
+    """Gemini could not be reached or kept failing. The message is user-friendly."""
+
+
+# 429 = rate limit, 5xx = Google-side overload (for example "503 high demand").
+# These are usually temporary, so they are retried; other errors are not.
+RETRYABLE_CODES = {429, 500, 502, 503, 504}
+MAX_ATTEMPTS = 4
+BASE_DELAY_SECONDS = 2  # waits 2s, 4s, 8s between attempts
+
+
+def _generate(prompt):
+    """Send one prompt to Gemini and return the response text.
+
+    Retries temporary errors with exponential backoff, then raises
+    AIServiceError with a clear message instead of a raw traceback.
+    """
+    model_name = os.getenv("GEMINI_MODEL", DEFAULT_MODEL)
+    last_error = None
+
+    for attempt in range(1, MAX_ATTEMPTS + 1):
+        try:
+            response = _get_client().models.generate_content(
+                model=model_name,
+                contents=prompt,
+            )
+        except errors.APIError as exc:
+            if exc.code == 404:
+                raise AIServiceError(
+                    f"Model '{model_name}' was not found. Set GEMINI_MODEL in your "
+                    ".env file to a model that is available to your API key."
+                ) from exc
+            if exc.code not in RETRYABLE_CODES:
+                raise AIServiceError(
+                    f"Gemini request failed ({exc.code}): {exc.message}"
+                ) from exc
+
+            last_error = exc
+            if attempt < MAX_ATTEMPTS:
+                time.sleep(BASE_DELAY_SECONDS * 2 ** (attempt - 1))
+            continue
+
+        if not response.text:
+            raise AIServiceError("Gemini returned an empty response. Please try again.")
+        return response.text
+
+    raise AIServiceError(
+        f"Gemini is busy right now (error {last_error.code}). "
+        "Please try again in a minute."
+    ) from last_error
+
 
 def review_code(code):
     """
@@ -47,9 +114,8 @@ Code:
 {code}
 """
 
-    response = model.generate_content(prompt)
+    return _generate(prompt)
 
-    return response.text
 
 def refactor_code(code):
     """
@@ -77,9 +143,8 @@ Code:
 {code}
 """
 
-    response = model.generate_content(prompt)
+    return _generate(prompt)
 
-    return response.text
 
 def generate_test_cases(code):
     """
@@ -105,9 +170,8 @@ Code:
 {code}
 """
 
-    response = model.generate_content(prompt)
+    return _generate(prompt)
 
-    return response.text
 
 def generate_unit_tests(code, module_name):
     prompt = f"""
@@ -135,10 +199,8 @@ Python Code:
 {code}
 """
 
-    response = model.generate_content(prompt)
-
     cleaned_code = (
-        response.text
+        _generate(prompt)
         .replace("```python", "")
         .replace("```", "")
     )

@@ -1,8 +1,10 @@
-.env
 venv/
 __pycache__/
 *.pyc
+.git
+.gitignore
+.env
 reports/
 uploads/
-.vscode/
-.idea/
+.streamlit/
+test_generated.py
