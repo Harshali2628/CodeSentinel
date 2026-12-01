@@ -60,13 +60,35 @@ def test_generate_unit_tests_strips_fences_and_control_lines(fake_client):
     tests = ai_reviewer.generate_unit_tests("def a(): pass", "calculator")
     assert "```" not in tests
     assert "<ctrl_token>" not in tests
-    assert tests.startswith("import pytest")
+    assert "import pytest" in tests
 
 
-def test_generate_unit_tests_imports_from_the_uploaded_module(fake_client):
-    client = fake_client("def test_a():\n    pass")
-    ai_reviewer.generate_unit_tests("def a(): pass", "calculator")
-    assert "from uploads.calculator import *" in client.models.calls[0]["contents"]
+def test_generate_unit_tests_loads_the_uploaded_module_by_path(fake_client):
+    fake_client("def test_a():\n    pass")
+    tests = ai_reviewer.generate_unit_tests("def a(): pass", "calculator")
+    assert "'calculator.py'" in tests
+    assert "from module_under_test import *" in tests
+
+
+def test_generate_unit_tests_drops_ai_written_module_imports(fake_client):
+    fake_client("from uploads.1 import *\nimport pytest\n\ndef test_a():\n    pass")
+    tests = ai_reviewer.generate_unit_tests("a = 1", "1")
+    assert "from uploads" not in tests
+
+
+def test_generated_tests_work_for_a_file_named_1_py(fake_client, tmp_path):
+    """Regression: an upload named 1.py used to give 'from uploads.1 import *'."""
+    import subprocess, sys
+    (tmp_path / "uploads").mkdir()
+    (tmp_path / "uploads" / "1.py").write_text("a = {'name': 'harshu'}\n")
+    fake_client("def test_name():\n    assert a['name'] == 'harshu'\n")
+    tests = ai_reviewer.generate_unit_tests("a = {'name': 'harshu'}", "1")
+    (tmp_path / "test_generated.py").write_text(tests)
+    result = subprocess.run(
+        [sys.executable, "-m", "pytest", "test_generated.py", "-q", "-p", "no:cacheprovider"],
+        cwd=tmp_path, capture_output=True, text=True,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
 
 
 def test_missing_api_key_gives_a_clear_error(monkeypatch):

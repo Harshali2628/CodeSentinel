@@ -173,6 +173,36 @@ Code:
     return _generate(prompt)
 
 
+def _import_header(module_name):
+    """Python code that loads uploads/<module_name>.py under a safe name.
+
+    A normal "from uploads.<name> import *" breaks when the uploaded file has a
+    name that is not a valid Python identifier (for example "1.py" or
+    "my-file.py"), so the file is loaded by its path instead.
+    """
+    return (
+        "import importlib.util\n"
+        "import sys\n"
+        "from pathlib import Path\n"
+        "\n"
+        "_source = Path(__file__).resolve().parent / \"uploads\" / "
+        f"{module_name + '.py'!r}\n"
+        "_spec = importlib.util.spec_from_file_location(\"module_under_test\", _source)\n"
+        "module_under_test = importlib.util.module_from_spec(_spec)\n"
+        "sys.modules[\"module_under_test\"] = module_under_test\n"
+        "_spec.loader.exec_module(module_under_test)\n"
+        "from module_under_test import *  # noqa: E402,F401,F403\n"
+    )
+
+
+def _is_module_import(line):
+    """True for lines that try to import the code under test."""
+    stripped = line.strip()
+    return stripped.startswith(
+        ("from uploads", "import uploads", "from module_under_test")
+    )
+
+
 def generate_unit_tests(code, module_name):
     prompt = f"""
 You are an expert Python developer.
@@ -184,11 +214,9 @@ Rules:
 2. Do NOT use markdown.
 3. Do NOT explain anything.
 4. Do NOT rewrite the original functions.
-5. Import all required functions from:
-
-from uploads.{module_name} import *
-
-
+5. Everything defined in the code below (functions, classes, variables) is
+   ALREADY imported into the test file. Do NOT write any import line for it.
+   You may import pytest and standard library modules.
 6. Use pytest.
 7. Cover normal cases.
 8. Cover edge cases.
@@ -205,11 +233,15 @@ Python Code:
         .replace("```", "")
     )
 
-    # Remove any invalid control-like tokens
+    # Remove invalid control-like tokens and any import of the code under test
+    # (the safe import is added below).
     cleaned_lines = []
     for line in cleaned_code.splitlines():
         if line.strip().startswith("<") and line.strip().endswith(">"):
             continue
+        if _is_module_import(line):
+            continue
         cleaned_lines.append(line)
 
-    return "\n".join(cleaned_lines).strip()
+    body = "\n".join(cleaned_lines).strip()
+    return _import_header(module_name) + "\n" + body + "\n"
